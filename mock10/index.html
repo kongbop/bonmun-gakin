@@ -1953,6 +1953,25 @@ function renderMyVocab(m){
   });
 }
 render();
+
+// ── 오프라인 사용 (GitHub 페이지): 한 번 열면 이 기기에 저장돼서 인터넷 없이도 열린다 ──
+// Claude 안에서 열었을 때는 쓰지 않는다 (Claude 페이지는 Claude에 접속해야 열린다)
+(function(){
+  const web = /^https?:$/.test(location.protocol) && !(window.claude && typeof window.claude.use === 'function') && !/claude\.(ai|site)|claudeusercontent/.test(location.hostname);
+  if(!web) return;
+  const head = document.head;
+  [['manifest','manifest.webmanifest'],['apple-touch-icon','../icons/apple-touch-icon.png'],['icon','../icons/favicon-64.png']].forEach(([rel, href]) => {
+    if(!head.querySelector(`link[rel="${rel}"]`)) head.appendChild(el('link',{rel, href}));
+  });
+  [['theme-color','#2747a8'],['apple-mobile-web-app-capable','yes'],['mobile-web-app-capable','yes'],['apple-mobile-web-app-title','10월 모의고사']].forEach(([name, content]) => head.appendChild(el('meta',{name, content})));
+  if(!('serviceWorker' in navigator)) return;
+  navigator.serviceWorker.register('sw.js', {scope: './'}).then(() => navigator.serviceWorker.ready).then(() => {
+    let seen = null; try{ seen = localStorage.getItem('mock10-offline'); }catch(e){}
+    if(seen) return;
+    try{ localStorage.setItem('mock10-offline', '1'); }catch(e){}
+    showToast('<div class="trow"><span>이제 이 기기에서 <b>와이파이 없이도</b> 이 페이지가 열려요. 홈 화면에 추가해 두면 앱처럼 바로 열 수 있어요.</span><button class="x" data-close aria-label="닫기">×</button></div>');
+  }).catch(() => {});
+})();
 </script>
 </body>
 </html>
