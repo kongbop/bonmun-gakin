@@ -1285,16 +1285,16 @@ function lvStart(p, b, lv, review){
   if(!review && lv === LV_WRITE) return lvStartWrite();
   const order = review ? lvMiss(p.key).filter(i => tokens[i] && tokens[i].ans).sort((a, b) => a - b) : lvPick(tokens, lv);
   order.forEach(i => { tokens[i].blank = true; });
-  Object.assign(LVR, {mode: 'blank', order, pos: 0, sentMode: !!LVU.sent && !review, paused: false, pausedAt: 0});
+  Object.assign(LVR, {mode: 'blank', order, cur: order.length ? order[0] : null, left: new Set(order), sentMode: !!LVU.sent && !review, paused: false, pausedAt: 0});
   const hud = el('div',{class:'lvhud'});
   hud.appendChild(el('span',{class:'lvtag'}, review ? '복습' : LV_INFO[lv].name));
   hud.appendChild(el('span',{id:'lv-time',class:'lvtime'}, '0:00'));
   hud.appendChild(el('span',{id:'lv-prog'}, ''));
-  hud.appendChild(el('button',{type:'button',class:'btn',id:'lv-skip',onclick:()=>{ const i = lvCurInput(); if(i){ lvStartTimer(); lvAnswer(false); } }}, '모르겠어요'));
+  hud.appendChild(el('button',{type:'button',class:'btn',id:'lv-skip',onclick:()=>{ if(lvCurInput()){ lvStartTimer(); lvAnswer(false, LVR.cur); } }}, '모르겠어요'));
   box.appendChild(hud);
   if(review) box.appendChild(el('p',{class:'hint'}, '이 파트에서 틀렸던 단어만 빈칸이에요. 맞히면 복습 목록에서 빠져요.'));
   else if(LVR.sentMode) box.appendChild(el('p',{class:'hint'}, '한 문장씩 풀어요. 한 문장이 끝나면 엔터나 ‘다음 문장’ 버튼으로 넘어가요. 한 문장씩 풀 때는 최고 기록을 저장하지 않아요.'));
-  box.appendChild(el('p',{class:'hint'}, '빈칸에 단어를 쓰면 맞는 순간 다음 칸으로 넘어가요. 틀렸으면 스페이스나 엔터를 누르세요. 대소문자와 문장부호는 채점하지 않아요.'));
+  box.appendChild(el('p',{class:'hint'}, '아무 빈칸이나 눌러서 먼저 풀 수 있어요. 맞게 쓰는 순간 그 뒤의 남은 칸으로 넘어가요. 모르겠으면 스페이스나 엔터, 또는 ‘모르겠어요’를 누르면 지금 칸의 답이 보여요. 대소문자와 문장부호는 채점하지 않아요.'));
   const pass = el('div',{class:'lvpass'});
   let sp = null, cur = -1;
   tokens.forEach((t, i) => {
@@ -1306,11 +1306,12 @@ function lvStart(p, b, lv, review){
     if(t.lead) sp.appendChild(document.createTextNode(t.lead));
     if(t.blank){
       const inp = el('input',{type:'text',id:'lvb' + i,autocomplete:'off',spellcheck:'false',autocapitalize:'off',autocorrect:'off','aria-label':'빈칸'});
-      inp.disabled = true;
+      inp.dataset.i = String(i);
       inp.style.width = 'calc(' + (Math.max(t.core.length, 2) * 1.08).toFixed(1) + 'ch + 14px)';
       if(lv === 3 && !review) inp.placeholder = t.core.charAt(0);
       inp.addEventListener('input', lvOnType);
-      inp.addEventListener('keydown', e => { if(e.key !== 'Enter') return; e.preventDefault(); if(lvNorm(inp.value)){ lvStartTimer(); lvAnswer(false); } });
+      inp.addEventListener('focus', () => lvSelect(i));   // 누른 빈칸이 지금 칸이 된다
+      inp.addEventListener('keydown', e => { if(e.key !== 'Enter') return; e.preventDefault(); if(lvNorm(inp.value)){ lvStartTimer(); lvAnswer(false, i); } });
       sp.appendChild(inp);
     } else sp.appendChild(document.createTextNode(t.core));
     sp.appendChild(document.createTextNode(t.trail + ' '));
@@ -1323,55 +1324,76 @@ function lvStart(p, b, lv, review){
   pause.appendChild(nx); box.appendChild(pause);
   box.appendChild(el('div',{id:'lv-res'}));
   if(!order.length){ lvFinish(); return; }
-  lvActivate(false); lvHud();
+  lvGo(LVR.cur, false); lvHud();
 }
-function lvCurInput(){ return LVR && LVR.mode === 'blank' && LVR.pos < LVR.order.length ? document.getElementById('lvb' + LVR.order[LVR.pos]) : null; }
+function lvCurInput(){ return LVR && LVR.mode === 'blank' && LVR.cur !== null && LVR.left.has(LVR.cur) ? document.getElementById('lvb' + LVR.cur) : null; }
 function lvShowSent(si){ LVR.box.querySelectorAll('.lvsent').forEach(e => { e.hidden = si !== null && Number(e.dataset.s) !== si; }); }
-function lvActivate(focus){
-  const inp = lvCurInput();
-  if(inp && LVR.sentMode) lvShowSent(LVR.tokens[LVR.order[LVR.pos]].sent);
+// 지금 칸 표시만 바꾼다 (빈칸을 눌렀을 때)
+function lvSelect(idx){
+  if(!LVR || LVR.mode !== 'blank' || LVR.done || LVR.paused || !LVR.left.has(idx)) return;
+  LVR.cur = idx;
+  LVR.box.querySelectorAll('.lvpass input.cur').forEach(x => { if(x.dataset.i !== String(idx)) x.classList.remove('cur'); });
+  const inp = document.getElementById('lvb' + idx); if(inp) inp.classList.add('cur');
   lvHint();
-  if(!inp) return;
-  inp.disabled = false; inp.classList.add('cur');
-  if(focus) inp.focus({preventScroll: false});
+}
+// 지금 칸을 옮기고 필요하면 포커스를 준다
+function lvGo(idx, focus){
+  if(idx === null || idx === undefined) return;
+  if(LVR.sentMode) lvShowSent(LVR.tokens[idx].sent);
+  lvSelect(idx);
+  const inp = document.getElementById('lvb' + idx);
+  if(inp && focus) inp.focus({preventScroll: false});
+}
+// idx 뒤에서 아직 안 푼 칸 (끝까지 없으면 처음부터 다시 찾는다). 한 문장씩일 때는 같은 문장 안에서만
+function lvNextLeft(idx, sameSent){
+  const O = LVR.order, k = O.indexOf(idx);
+  for(let s = 1; s <= O.length; s++){
+    const j = O[(k + s) % O.length];
+    if(!LVR.left.has(j)) continue;
+    if(sameSent && LVR.tokens[j].sent !== LVR.tokens[idx].sent) continue;
+    return j;
+  }
+  return null;
 }
 function lvHint(){
   const h = document.getElementById('lv-hint'); if(!h || !LVR) return;
   const inp = lvCurInput();
   if(!LVU.hint || !inp || LVR.paused || LVR.done){ h.hidden = true; return; }
-  const si = LVR.tokens[LVR.order[LVR.pos]].sent;
+  const si = LVR.tokens[LVR.cur].sent;
   h.hidden = false; h.innerHTML = `<span class="m">${esc(LVR.p.sents[si].m)}</span> ${esc(LVR.p.sents[si].ko)}`;
 }
 function lvHud(){
   const pr = document.getElementById('lv-prog'); if(!pr || !LVR) return;
-  pr.textContent = `${Math.min(LVR.pos, LVR.order.length)} / ${LVR.order.length}칸 · 틀림 ${LVR.missed.length}`;
+  pr.textContent = `${LVR.order.length - LVR.left.size} / ${LVR.order.length}칸 · 틀림 ${LVR.missed.length}`;
 }
 function lvOnType(e){
-  const inp = e.target, t = LVR.tokens[LVR.order[LVR.pos]];
+  const inp = e.target, idx = Number(inp.dataset.i), t = LVR.tokens[idx];
   if(inp.value) lvStartTimer();
-  if(lvNorm(inp.value) === t.ans) lvAnswer(true);
-  else if(/\s$/.test(inp.value) && lvNorm(inp.value)) lvAnswer(false);
+  if(lvNorm(inp.value) === t.ans) lvAnswer(true, idx);
+  else if(/\s$/.test(inp.value) && lvNorm(inp.value)) lvAnswer(false, idx);
   else if(/\s$/.test(inp.value)) inp.value = '';
 }
-function lvAnswer(ok){
-  if(!LVR || LVR.done || LVR.paused || LVR.mode !== 'blank') return;
-  const idx = LVR.order[LVR.pos], t = LVR.tokens[idx], inp = document.getElementById('lvb' + idx);
-  LVR.pos++;
+function lvAnswer(ok, idx){
+  if(!LVR || LVR.done || LVR.paused || LVR.mode !== 'blank' || !LVR.left.has(idx)) return;
+  const t = LVR.tokens[idx], inp = document.getElementById('lvb' + idx);
+  LVR.left.delete(idx);
   if(ok){ if(LVR.review) lvRemoveMiss(LVR.p, idx); }
   else { LVR.missed.push(t.core); lvAddMiss(LVR.p, idx); }
-  const end = LVR.pos >= LVR.order.length;
-  const pause = !end && LVR.sentMode && LVR.tokens[LVR.order[LVR.pos]].sent !== t.sent;
+  const end = LVR.left.size === 0;
+  let next = end ? null : lvNextLeft(idx, LVR.sentMode);
+  const pause = !end && next === null;   // 한 문장씩: 이 문장의 빈칸을 다 풀었다
+  if(pause) next = lvNextLeft(idx, false);
   // 다음 칸에 먼저 포커스를 준 뒤 지금 칸을 바꾼다 (순서가 반대면 휴대폰 키보드가 닫힐 수 있다)
-  if(!end && !pause) lvActivate(true);
+  if(!end && !pause) lvGo(next, true);
   const sp = el('span',{class: ok ? 'ok' : 'miss'}, esc(t.core));
   if(inp) inp.replaceWith(sp);
-  if(pause){ LVR.paused = true; LVR.pausedAt = Date.now(); const pz = document.getElementById('lv-pause'); pz.hidden = false; lvHint(); document.getElementById('lv-next').focus(); }
+  if(pause){ LVR.cur = next; LVR.paused = true; LVR.pausedAt = Date.now(); const pz = document.getElementById('lv-pause'); pz.hidden = false; lvHint(); document.getElementById('lv-next').focus(); }
   lvHud();
   if(end) lvFinish();
 }
 function lvResume(){
   if(!LVR || !LVR.paused || Date.now() - LVR.pausedAt < 300) return;
-  LVR.paused = false; document.getElementById('lv-pause').hidden = true; lvActivate(true);
+  LVR.paused = false; document.getElementById('lv-pause').hidden = true; lvGo(LVR.cur, true);
 }
 function lvFinish(){
   const R = LVR; R.done = true; R.t1 = Date.now(); clearInterval(R.tick);
